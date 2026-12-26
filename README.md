@@ -5,7 +5,10 @@
 * **协议栈**：`sing-box`（官方 APT 源）+ **`VLESS + xtls-rprx-vision + REALITY`**（免域名、免证书、防主动探测、抗 TLS-in-TLS）
 * **加速层**：[`HyNetworks/tcp-brutal`](https://github.com/HyNetworks/tcp-brutal) v2（内核模块 + `brutalctl` 分组共享带宽池）
 * **动态 IP 适配**：内置轻量 `sbb-brutal-auto` 守护服务，自动追踪连入代理端口的运营商出口 IPv4/IPv6 并管理 `brutalctl` 规则，超时自动清理，不污染 VPS 其他出站流量
-* **全主流客户端兼容**：**无需客户端支持 `sing-mux brutal`**，原生完美支持 **iOS Shadowrocket（小火箭）** 与 **Clash 系列（Clash Verge Rev / FlClash / Mihomo）**，安装完成后直接输出小火箭分享链接、终端二维码与 Clash YAML
+* **全主流客户端兼容**：**无需客户端支持 `sing-mux brutal`**，安装完成后直接输出常见客户端可用配置：
+  * **Clash / Mihomo**（Clash Verge Rev / FlClash / Stash）单行紧凑节点（直接粘到 `proxies:` 下）
+  * **通用 `vless://` 分享链接 + 终端二维码**（iOS 小火箭 Shadowrocket / v2rayN / Karing / Hiddify / Loon）
+  * **sing-box 客户端**（SFI / SFA / SFM）Outbound JSON
 
 ---
 
@@ -19,17 +22,16 @@
 
 ## 一键安装
 
-将下方 `<YOUR_GITHUB_USER>` 替换为你的 GitHub 用户名后在 VPS 上以 `root` 运行：
+在 VPS 上以 `root` 运行：
 
 ```bash
-SBB_RAW_URL="https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/sing-box-tcp-brutal/main/install.sh" \
-  bash <(curl -fsSL "https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/sing-box-tcp-brutal/main/install.sh")
+bash <(curl -fsSL https://raw.githubusercontent.com/ykkaabb/sing-box-tcp-brutal/main/install.sh)
 ```
 
-或者下载后本地执行（同样会自动安装 `sbb` 快捷管理命令）：
+或者下载后本地执行（安装后均会自动注册 `sbb` 快捷管理命令）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<YOUR_GITHUB_USER>/sing-box-tcp-brutal/main/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/ykkaabb/sing-box-tcp-brutal/main/install.sh -o install.sh
 sudo bash install.sh
 ```
 
@@ -40,9 +42,22 @@ sudo bash install.sh --install \
   --port 443 \
   --sni www.microsoft.com \
   --rate 150 \
-  --remark MyVPS-REALITY \
+  --remark "🇯🇵 日本 专线" \
   --yes
 ```
+
+---
+
+## 安装后输出的配置示例
+
+安装完毕（或随时运行 `sbb info`）会直接打印常见客户端开箱即用的配置：
+
+* **Clash / Mihomo 单行格式**（直接粘入 `proxies:` 下）：
+  ```yaml
+  - {name: "🇯🇵 日本 专线", type: vless, server: 1.2.3.4, port: 443, uuid: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx, network: tcp, tls: true, udp: true, flow: xtls-rprx-vision, servername: www.microsoft.com, client-fingerprint: chrome, reality-opts: {public-key: xxxxx, short-id: "0123456789abcdef"}}
+  ```
+* **iOS 小火箭 / v2rayN / Karing / Hiddify / Loon**：标准 `vless://...` 链接 + 终端扫码二维码
+* **sing-box 客户端（SFI / SFA / SFM）**：单行 Outbound JSON
 
 ---
 
@@ -53,12 +68,13 @@ sudo bash install.sh --install \
 | 命令 | 说明 |
 | :--- | :--- |
 | `sbb` | 打开交互式管理菜单 |
-| `sbb info` | 查看小火箭 `vless://` 链接、扫码二维码与 Clash YAML |
+| `sbb info` | 查看 Clash 单行配置、小火箭 `vless://` 链接与二维码、sing-box JSON |
 | `sbb status` | 查看服务状态、`brutalctl list` 生效规则与 `ss -ti` 实时拥塞控制校验 |
 | `sbb rate 120` | 将 Brutal 下行目标速率改为 `120 Mbps`（在线连接即时生效） |
 | `sbb port 8443` | 修改监听端口并同步刷新配置 |
 | `sbb sni gateway.icloud.com` | 更换 REALITY 伪装域名并探测 TLS 1.3 |
-| `sbb update` | 更新 `sing-box` 与 `tcp-brutal` |
+| `sbb remark "🇯🇵 日本 专线"` | 修改节点备注名称并刷新客户端配置 |
+| `sbb update` | 更新 `sing-box`、`tcp-brutal` 与 `sbb` 脚本自身 |
 | `sbb logs` | 查看 `sing-box` 与 `sbb-brutal-auto` 近期日志 |
 | `sbb uninstall` | 完整卸载并 `brutalctl flush` 清理内核路由规则 |
 

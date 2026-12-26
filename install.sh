@@ -6,7 +6,7 @@
 
 set -Eeuo pipefail
 
-readonly SCRIPT_VERSION="1.0.0"
+readonly SCRIPT_VERSION="1.1.0"
 readonly CMD_NAME="sbb"
 readonly INSTALL_BIN="/usr/local/bin/${CMD_NAME}"
 readonly DAEMON_BIN="/usr/local/bin/sbb-brutal-auto"
@@ -16,7 +16,7 @@ readonly STATE_DIR="/etc/sing-box-brutal"
 readonly SETTINGS_FILE="${STATE_DIR}/settings.env"
 readonly SYSCTL_FILE="/etc/sysctl.d/99-sbb-tcp.conf"
 readonly TCP_BRUTAL_INSTALL_URL="https://tcp.hy2.sh/"
-readonly DEFAULT_RAW_URL="${SBB_RAW_URL:-}"
+readonly DEFAULT_RAW_URL="${SBB_RAW_URL:-https://raw.githubusercontent.com/ykkaabb/sing-box-tcp-brutal/main/install.sh}"
 
 # State variables populated during install or loaded from settings.env
 SERVER_HOST=""
@@ -500,53 +500,88 @@ generate_client_artifacts() {
   printf '%s\n' "${vless_uri}" > "${STATE_DIR}/shadowrocket.uri"
   chmod 600 "${STATE_DIR}/shadowrocket.uri"
 
-  local remark_yaml
+  local remark_yaml server_yaml
   remark_yaml="$(jq -Rn --arg r "${REMARK}" '$r')"
+  if [[ "${SERVER_HOST}" == *:* ]]; then
+    server_yaml="\"${SERVER_HOST}\""
+  else
+    server_yaml="${SERVER_HOST}"
+  fi
+
+  local clash_line
+  clash_line="- {name: ${remark_yaml}, type: vless, server: ${server_yaml}, port: ${PORT}, uuid: ${UUID}, network: tcp, tls: true, udp: true, flow: xtls-rprx-vision, servername: ${SNI}, client-fingerprint: ${FINGERPRINT}, reality-opts: {public-key: ${PUBLIC_KEY}, short-id: \"${SHORT_ID}\"}}"
 
   cat > "${STATE_DIR}/clash.yaml" <<EOF
 proxies:
-  - name: ${remark_yaml}
-    type: vless
-    server: ${SERVER_HOST}
-    port: ${PORT}
-    uuid: ${UUID}
-    network: tcp
-    tls: true
-    udp: true
-    flow: xtls-rprx-vision
-    servername: ${SNI}
-    client-fingerprint: ${FINGERPRINT}
-    reality-opts:
-      public-key: ${PUBLIC_KEY}
-      short-id: ${SHORT_ID}
+  ${clash_line}
 EOF
   chmod 600 "${STATE_DIR}/clash.yaml"
+
+  printf '%s\n' "${clash_line}" > "${STATE_DIR}/clash-line.yaml"
+  chmod 600 "${STATE_DIR}/clash-line.yaml"
+
+  jq -nc \
+    --arg tag "${REMARK}" \
+    --arg server "${SERVER_HOST}" \
+    --argjson port "${PORT}" \
+    --arg uuid "${UUID}" \
+    --arg sni "${SNI}" \
+    --arg fp "${FINGERPRINT}" \
+    --arg pbk "${PUBLIC_KEY}" \
+    --arg sid "${SHORT_ID}" \
+    '{
+      type: "vless",
+      tag: $tag,
+      server: $server,
+      server_port: $port,
+      uuid: $uuid,
+      flow: "xtls-rprx-vision",
+      tls: {
+        enabled: true,
+        server_name: $sni,
+        utls: {
+          enabled: true,
+          fingerprint: $fp
+        },
+        reality: {
+          enabled: true,
+          public_key: $pbk,
+          short_id: $sid
+        }
+      }
+    }' > "${STATE_DIR}/sing-box-outbound.json"
+  chmod 600 "${STATE_DIR}/sing-box-outbound.json"
 }
 
 show_client_info() {
   generate_client_artifacts
   load_settings
 
-  local vless_uri
+  local vless_uri clash_line sb_outbound
   vless_uri="$(cat "${STATE_DIR}/shadowrocket.uri")"
+  clash_line="$(cat "${STATE_DIR}/clash-line.yaml")"
+  sb_outbound="$(cat "${STATE_DIR}/sing-box-outbound.json")"
 
   printf '\n%s================ 节点配置信息 ================%s\n' "${BOLD}${GREEN}" "${NC}"
   printf '协议架构 : VLESS + xtls-rprx-vision + REALITY + TCP Brutal v2 (brutalctl)\n'
-  printf '服务器   : %s:%s\n' "${SERVER_HOST}" "${PORT}"
-  printf '伪装 SNI : %s (指纹: %s)\n' "${SNI}" "${FINGERPRINT}"
-  printf 'Brutal   : %s Mbps（服务端按客户端 IP 自动分组共享，无需客户端开 Mux）\n' "${RATE_MBPS}"
+  printf '服务器   : %s:%s | 伪装 SNI: %s | Brutal: %s Mbps\n' "${SERVER_HOST}" "${PORT}" "${SNI}" "${RATE_MBPS}"
 
-  printf '\n%s[1] iOS 小火箭 (Shadowrocket) 分享链接（复制或扫码导入，注意保持 Mux 关闭）：%s\n' "${BOLD}${CYAN}" "${NC}"
+  printf '\n%s[1] Clash / Mihomo（Clash Verge Rev / FlClash / Stash）单行节点（直接粘贴到 proxies: 下）：%s\n' "${BOLD}${CYAN}" "${NC}"
+  printf '%s\n' "${clash_line}"
+
+  printf '\n%s[2] 通用分享链接（小火箭 Shadowrocket / v2rayN / Karing / Hiddify / Loon）：%s\n' "${BOLD}${CYAN}" "${NC}"
   printf '%s\n' "${vless_uri}"
 
   if command -v qrencode >/dev/null 2>&1; then
-    printf '\n%s[2] 小火箭扫码导入二维码：%s\n' "${BOLD}${CYAN}" "${NC}"
+    printf '\n%s[3] 小火箭 / 手机客户端扫码导入二维码：%s\n' "${BOLD}${CYAN}" "${NC}"
     qrencode -t ANSIUTF8 -m 1 "${vless_uri}"
   fi
 
-  printf '\n%s[3] Clash 系列（Clash Verge Rev / FlClash / Mihomo）YAML 片段（不要开 smux）：%s\n' "${BOLD}${CYAN}" "${NC}"
-  cat "${STATE_DIR}/clash.yaml"
-  printf '\n配置文件已同步保存至：%s/shadowrocket.uri 与 %s/clash.yaml\n' "${STATE_DIR}" "${STATE_DIR}"
+  printf '\n%s[4] sing-box 客户端（SFI / SFA / SFM）Outbound JSON：%s\n' "${BOLD}${CYAN}" "${NC}"
+  printf '%s\n' "${sb_outbound}"
+
+  printf '\n配置已同步保存至 %s/（clash-line.yaml / clash.yaml / shadowrocket.uri / sing-box-outbound.json）\n' "${STATE_DIR}"
+  printf '提示：小火箭保持 Mux 关闭，Clash 不要开启 smux（服务端已通过 tcp-brutal v2 透明加速）。\n'
   printf '%s==============================================%s\n\n' "${BOLD}${GREEN}" "${NC}"
 }
 
@@ -738,6 +773,17 @@ do_change_sni() {
   show_client_info
 }
 
+do_change_remark() {
+  local new_remark="$1"
+  load_settings
+  [[ -n "${new_remark}" ]] || die "节点名称不能为空。"
+
+  REMARK="${new_remark}"
+  save_settings
+  ok "节点名称已更改为 ${REMARK}。"
+  show_client_info
+}
+
 do_update() {
   require_root
   info "更新 sing-box（APT 官方源）..."
@@ -748,6 +794,20 @@ do_update() {
   info "更新 HyNetworks/tcp-brutal v2..."
   bash <(curl -fsSL "${TCP_BRUTAL_INSTALL_URL}")
   modprobe brutal >/dev/null 2>&1 || true
+
+  if [[ -n "${DEFAULT_RAW_URL}" ]]; then
+    info "更新 ${CMD_NAME} 脚本自身..."
+    local tmp_self
+    tmp_self="$(mktemp)"
+    if curl -fsSL --max-time 15 "${DEFAULT_RAW_URL}" -o "${tmp_self}" && bash -n "${tmp_self}"; then
+      mv "${tmp_self}" "${INSTALL_BIN}"
+      chmod 755 "${INSTALL_BIN}"
+      ok "${CMD_NAME} 脚本已更新至最新版本。"
+    else
+      rm -f "${tmp_self}"
+      warn "脚本自身更新失败（网络波动或校验未通过），保留当前版本。"
+    fi
+  fi
 
   if [[ -f "${SETTINGS_FILE}" ]]; then
     systemctl restart sing-box.service
@@ -816,18 +876,19 @@ show_menu() {
     fi
     cat <<'EOF'
   1) 全新安装 / 重新配置（VLESS + Vision + REALITY + TCP Brutal v2）
-  2) 查看节点配置（小火箭链接 + 二维码 + Clash YAML）
+  2) 查看客户端配置（Clash 单行 + 小火箭链接/二维码 + sing-box JSON）
   3) 查看运行状态与 brutalctl 加速验证
   4) 动态调整 Brutal 下行速率（即时生效）
   5) 修改监听端口
   6) 修改 REALITY 伪装域名（SNI）
-  7) 更新 sing-box 与 tcp-brutal
-  8) 查看服务日志
-  9) 完整卸载
+  7) 修改节点备注名称（支持中文/Emoji，如 "🇯🇵 日本 专线"）
+  8) 更新 sing-box、tcp-brutal 与 sbb 脚本
+  9) 查看服务日志
+  10) 完整卸载
   0) 退出
 EOF
     printf '\n'
-    read -r -p "请输入选项 [0-9]: " choice
+    read -r -p "请输入选项 [0-10]: " choice
     case "${choice}" in
       1) do_install ;;
       2) show_client_info ;;
@@ -844,9 +905,13 @@ EOF
         read -r -p "请输入新的伪装域名 SNI（如 gateway.icloud.com）: " s
         do_change_sni "${s}"
         ;;
-      7) do_update ;;
-      8) do_logs ;;
-      9) do_uninstall; exit 0 ;;
+      7)
+        read -r -p "请输入新的节点名称（如 🇯🇵 日本 专线）: " rm_name
+        do_change_remark "${rm_name}"
+        ;;
+      8) do_update ;;
+      9) do_logs ;;
+      10) do_uninstall; exit 0 ;;
       0) exit 0 ;;
       *) warn "无效选项：${choice}" ;;
     esac
@@ -868,12 +933,13 @@ usage() {
       --rate <Mbps>     指定 TCP Brutal 下行目标速率（默认 150）
       --remark <名称>   指定节点名称（默认 VPS-REALITY-Brutal）
       -y, --yes         非交互模式，直接使用默认值或命令行参数
-  info                  查看小火箭链接、二维码与 Clash YAML
+  info                  查看 Clash 单行节点、小火箭链接/二维码与 sing-box JSON
   status                查看服务状态、brutalctl 规则与实时拥塞控制校验
   rate <Mbps>           动态修改 Brutal 下行速率并即时生效
   port <端口>           修改监听端口
   sni <域名>            修改 REALITY 伪装域名
-  update                更新 sing-box 与 tcp-brutal
+  remark <名称>         修改节点备注名称（支持中文与 Emoji）
+  update                更新 sing-box、tcp-brutal 与 sbb 脚本自身
   logs                  查看近期服务日志
   uninstall [--yes]     完整卸载并清理 brutalctl 规则
   -h, --help            显示此帮助
@@ -915,6 +981,11 @@ main() {
       require_root
       [[ $# -ge 2 ]] || die "请指定域名，例如：${CMD_NAME} sni gateway.icloud.com"
       do_change_sni "$2"
+      ;;
+    remark)
+      require_root
+      [[ $# -ge 2 ]] || die "请指定节点名称，例如：${CMD_NAME} remark \"🇯🇵 日本 专线\""
+      do_change_remark "$2"
       ;;
     update)
       do_update
