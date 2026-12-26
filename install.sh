@@ -10,7 +10,7 @@
 
 set -Eeuo pipefail
 
-readonly SCRIPT_VERSION="2.0.0"
+readonly SCRIPT_VERSION="2.0.1"
 readonly CMD_NAME="sbb"
 readonly INSTALL_BIN="/usr/local/bin/${CMD_NAME}"
 readonly DAEMON_BIN="/usr/local/bin/sbb-brutal-auto"
@@ -43,7 +43,7 @@ REMARK="VPS-REALITY-Brutal"
 RATE_MBPS="150"
 BRUTAL_PORTS="443"
 BRUTAL_TTL="1800"
-BRUTAL_INTERVAL="3"
+BRUTAL_INTERVAL="1"
 EXTRA_PREFIXES=""
 
 # Color helpers (disabled when not attached to a TTY)
@@ -611,10 +611,13 @@ source "${SETTINGS_FILE}"
 BRUTAL_PORTS="${BRUTAL_PORTS:-${PORT:-443}}"
 RATE_MBPS="${RATE_MBPS:-150}"
 TTL="${BRUTAL_TTL:-1800}"
-INTERVAL="${BRUTAL_INTERVAL:-3}"
+INTERVAL="${BRUTAL_INTERVAL:-1}"
 EXTRA_PREFIXES="${EXTRA_PREFIXES:-}"
 
 declare -A LAST_SEEN
+
+log_info() { echo "[sbb-brutal-auto] $*"; }
+log_err()  { echo "[sbb-brutal-auto] ERROR: $*" >&2; }
 
 is_skip_ip() {
   local ip="$1"
@@ -634,17 +637,23 @@ get_peers() {
     [[ "${p}" =~ ^[0-9]+$ ]] || continue
     ss -Htn state established "( sport = :${p} )" 2>/dev/null || true
   done \
-    | awk '{print $5}' \
+    | awk 'NF>=4 {print $NF}' \
     | sed -E 's/:[0-9]+$//; s/^\[//; s/\]$//; s/^::ffff://' \
     | sort -u
 }
+
+log_info "started: ports=[${BRUTAL_PORTS}] rate=${RATE_MBPS}Mbps ttl=${TTL}s interval=${INTERVAL}s"
 
 # Apply optional static prefixes on startup
 if [[ -n "${EXTRA_PREFIXES}" ]]; then
   read -r -a static_arr <<< "${EXTRA_PREFIXES}"
   for static_prefix in "${static_arr[@]}"; do
     [[ -n "${static_prefix}" ]] || continue
-    brutalctl add "${static_prefix}" "${RATE_MBPS}" >/dev/null 2>&1 || true
+    if brutalctl add "${static_prefix}" "${RATE_MBPS}"; then
+      log_info "static add ${static_prefix} ${RATE_MBPS}Mbps"
+    else
+      log_err "static brutalctl add ${static_prefix} ${RATE_MBPS} failed"
+    fi
   done
 fi
 
@@ -661,14 +670,22 @@ while true; do
     fi
 
     if [[ -z "${LAST_SEEN[${prefix}]+x}" ]]; then
-      brutalctl add "${prefix}" "${RATE_MBPS}" >/dev/null 2>&1 || true
+      if brutalctl add "${prefix}" "${RATE_MBPS}"; then
+        log_info "add ${prefix} ${RATE_MBPS}Mbps"
+      else
+        log_err "brutalctl add ${prefix} ${RATE_MBPS} failed"
+      fi
     fi
     LAST_SEEN["${prefix}"]="${now}"
   done < <(get_peers)
 
   for prefix in "${!LAST_SEEN[@]}"; do
     if (( now - LAST_SEEN["${prefix}"] > TTL )); then
-      brutalctl del "${prefix}" >/dev/null 2>&1 || true
+      if brutalctl del "${prefix}"; then
+        log_info "del ${prefix} (idle > ${TTL}s)"
+      else
+        log_err "brutalctl del ${prefix} failed"
+      fi
       unset "LAST_SEEN[${prefix}]"
     fi
   done
@@ -984,7 +1001,7 @@ do_install_singbox_mode() {
 
   FINGERPRINT="chrome"
   BRUTAL_TTL="1800"
-  BRUTAL_INTERVAL="3"
+  BRUTAL_INTERVAL="1"
   EXTRA_PREFIXES=""
 
   info "正在生成 UUID、REALITY X25519 密钥对与 Short ID..."
@@ -1079,7 +1096,7 @@ do_install_relay() {
   SERVER_HOST="$(detect_public_ip || true)"
   PORT="${listen_port}"
   BRUTAL_TTL="1800"
-  BRUTAL_INTERVAL="3"
+  BRUTAL_INTERVAL="1"
   EXTRA_PREFIXES=""
 
   save_settings
@@ -1256,7 +1273,7 @@ apply_rate_now() {
       [[ "${p}" =~ ^[0-9]+$ ]] || continue
       ss -Htn state established "( sport = :${p} )" 2>/dev/null || true
     done \
-      | awk '{print $5}' \
+      | awk 'NF>=4 {print $NF}' \
       | sed -E 's/:[0-9]+$//; s/^\[//; s/\]$//; s/^::ffff://' \
       | sort -u
   )
@@ -1364,6 +1381,9 @@ do_update() {
       mv "${tmp_self}" "${INSTALL_BIN}"
       chmod 755 "${INSTALL_BIN}"
       ok "${CMD_NAME} 脚本已更新至最新版本。"
+      if [[ -f "${SETTINGS_FILE}" && "${cur_mode}" != "landing" ]]; then
+        "${INSTALL_BIN}" _sync-daemon
+      fi
     else
       rm -f "${tmp_self}"
       warn "脚本自身更新失败（网络波动或校验未通过），保留当前版本。"
@@ -1698,6 +1718,14 @@ main() {
       ;;
     update)
       do_update
+      ;;
+    _sync-daemon)
+      require_root
+      load_settings
+      if [[ "${MODE}" != "landing" ]]; then
+        install_brutal_auto_daemon
+        systemctl restart sbb-brutal-auto.service
+      fi
       ;;
     logs)
       do_logs
