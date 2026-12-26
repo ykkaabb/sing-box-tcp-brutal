@@ -1,0 +1,33 @@
+name: Lint Shell Scripts
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify Unix LF line endings
+        run: |
+          if grep -Ilr $'\r' install.sh README.md LICENSE .gitattributes .gitignore .github/workflows/lint.yml; then
+            echo "ERROR: CRLF line endings detected"
+            exit 1
+          fi
+
+      - name: Bash syntax & ShellCheck (install.sh + embedded daemon)
+        run: |
+          bash -n install.sh
+          shellcheck --severity=warning install.sh
+
+          daemon_tmp="$(mktemp)"
+          trap 'rm -f "${daemon_tmp}"' EXIT
+          awk '/^  cat > "\$\{DAEMON_BIN\}" <<'\''EOF'\''$/{flag=1; next} /^EOF$/ && flag{flag=0; exit} flag{print}' install.sh > "${daemon_tmp}"
+          test -s "${daemon_tmp}"
+          bash -n "${daemon_tmp}"
+          shellcheck --severity=warning "${daemon_tmp}"

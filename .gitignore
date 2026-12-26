@@ -1,0 +1,12 @@
+# Local sensitive or generated artifacts (never commit keys/configs)
+*.json
+*.yaml
+*.yml
+!/.github/workflows/*.yml
+*.env
+*.key
+*.pem
+*.uri
+*.log
+.DS_Store
+Thumbs.db
